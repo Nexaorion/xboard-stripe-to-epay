@@ -3,6 +3,22 @@
 declare(strict_types=1);
 
 // Minimal stubs for XBoard core classes so Plugin.php can be unit-tested standalone in CI.
+namespace Illuminate\Support\Facades {
+    class Log
+    {
+        public static function warning(string $message, array $context = []): void {}
+        public static function error(string $message, array $context = []): void {}
+    }
+
+    class Http
+    {
+        public static function timeout(int $seconds): self
+        {
+            return new self();
+        }
+    }
+}
+
 namespace App\Contracts {
     interface PaymentInterface
     {
@@ -76,6 +92,21 @@ namespace App\Models {
         public ?Plan $plan = null;
         public string $period = '';
         public int $type = 1;
+
+        public static function with(array $relations): object
+        {
+            return new class {
+                public function where(string $column, mixed $value): self
+                {
+                    return $this;
+                }
+
+                public function first(): ?\App\Models\Order
+                {
+                    return null;
+                }
+            };
+        }
     }
 }
 
