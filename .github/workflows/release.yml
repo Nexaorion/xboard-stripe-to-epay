@@ -1,0 +1,63 @@
+name: CI & Release Plugin Package
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: openssl, mbstring, json
+
+      - name: Validate config.json
+        run: |
+          php -r '
+          $cfg = json_decode(file_get_contents("config.json"), true, 512, JSON_THROW_ON_ERROR);
+          foreach (["name", "code", "version", "description", "author", "type"] as $k) {
+              if (empty($cfg[$k])) { fwrite(STDERR, "Missing $k\n"); exit(1); }
+          }
+          if (!preg_match("/^[a-z0-9_]+$/", $cfg["code"])) { fwrite(STDERR, "Invalid code\n"); exit(1); }
+          if (!preg_match("/^\d+\.\d+\.\d+$/", $cfg["version"])) { fwrite(STDERR, "Invalid version\n"); exit(1); }
+          if ($cfg["type"] !== "payment") { fwrite(STDERR, "Expected payment type\n"); exit(1); }
+          echo "config.json OK\n";
+          '
+
+      - name: Lint PHP files
+        run: |
+          php -l Plugin.php
+          php -l tests/verify_plugin.php
+
+      - name: Run plugin unit tests
+        run: php tests/verify_plugin.php
+
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package StripeToEpay.zip
+        run: |
+          mkdir -p dist/StripeToEpay
+          cp config.json Plugin.php README.md dist/StripeToEpay/
+          (cd dist && zip -r ../StripeToEpay.zip StripeToEpay)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: StripeToEpay.zip
+          generate_release_notes: true

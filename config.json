@@ -1,0 +1,11 @@
+{
+    "name": "Stripe to EPay",
+    "code": "stripe_to_epay",
+    "type": "payment",
+    "version": "1.0.0",
+    "description": "Stripe to EPay 专用支付插件，支持 V1(MD5) 与 V2(RSA2) 接口，下单自动透传用户邮箱与真实套餐名称",
+    "author": "Nexaorion",
+    "require": {
+        "xboard": ">=1.0.0"
+    }
+}
