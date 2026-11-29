@@ -122,6 +122,25 @@ namespace {
         $plugin->resolveProductName($orderModel, ['trade_no' => 'XB001']),
         'resolveProductName renders plan name and period'
     );
+
+    // Ensure UTF-8 boundary trimming does not corrupt Chinese characters whose bytes overlap –/— (e.g. 一 ends in 0x80).
+    $utf8Order = new \App\Models\Order();
+    $utf8Order->plan = new \App\Models\Plan();
+    $utf8Order->plan->name = '套餐一 - 唯一';
+    $utf8Order->period = '';
+    $plugin->setConfig([
+        'url' => 'https://pay.example.com',
+        'protocol' => 'v1_mapi',
+        'pid' => '1001',
+        'key' => 'secret_key_123',
+        'product_name_template' => ' — {plan_name} ({period}) – ',
+        'send_customer_email' => '1',
+    ]);
+    assertSame(
+        '套餐一 - 唯一',
+        $plugin->resolveProductName($utf8Order, ['trade_no' => 'XB001']),
+        'resolveProductName preserves UTF-8 Chinese boundaries and interior hyphens'
+    );
     assertSame(
         'alice+vip@example.com',
         $plugin->resolveCustomerEmail($orderModel, ['trade_no' => 'XB001', 'user_id' => 1]),
@@ -192,6 +211,70 @@ namespace {
     $verifiedV2 = $plugin->notify($v2Notify);
     assertSame(['trade_no' => 'XB002', 'callback_no' => 'SE202611290002'], $verifiedV2, 'V2 notify passes');
     assertSame(false, $plugin->notify(array_merge($v2Notify, ['timestamp' => (string) (time() - 600)])), 'V2 expired timestamp fails');
+
+    // 4. V2 pay response signature enforcement (via test subclass stubbing postForm)
+    $v2TestPlugin = new class('stripe_to_epay') extends \Plugin\StripeToEpay\Plugin {
+        public array $mockResponse = [];
+
+        protected function postForm(string $endpoint, array $params): array
+        {
+            return $this->mockResponse;
+        }
+    };
+    $v2TestPlugin->setConfig([
+        'url' => 'https://pay.example.com',
+        'protocol' => 'v2',
+        'pid' => '1001',
+        'merchant_private_key' => $privPem,
+        'platform_public_key' => $pubPem,
+        'send_customer_email' => '0',
+    ]);
+
+    $validV2Resp = [
+        'code' => 0,
+        'msg' => '下单成功',
+        'trade_no' => 'SE202611290003',
+        'out_trade_no' => 'XB003',
+        'pay_type' => 'jump',
+        'pay_info' => 'https://pay.example.com/pay/SE202611290003',
+        'timestamp' => (string) time(),
+    ];
+    $validV2Resp['sign'] = $v2TestPlugin->signRsa2($validV2Resp, $privPem);
+    $validV2Resp['sign_type'] = 'RSA2';
+
+    $v2TestPlugin->mockResponse = $validV2Resp;
+    $payResult = $v2TestPlugin->pay([
+        'trade_no' => 'XB003',
+        'total_amount' => 19900,
+        'notify_url' => 'https://xboard.example.com/notify',
+        'return_url' => 'https://xboard.example.com/return',
+        'user_id' => 1,
+    ]);
+    assertSame(['type' => 1, 'data' => 'https://pay.example.com/pay/SE202611290003'], $payResult, 'Valid signed V2 response accepted');
+
+    $invalidResponses = [
+        'missing sign' => array_diff_key($validV2Resp, ['sign' => true]),
+        'empty sign' => array_merge($validV2Resp, ['sign' => '']),
+        'whitespace sign' => array_merge($validV2Resp, ['sign' => '   ']),
+        'non-string sign' => array_merge($validV2Resp, ['sign' => ['bad']]),
+        'tampered pay_info' => array_merge($validV2Resp, ['pay_info' => 'https://evil.example.com/phish']),
+    ];
+    foreach ($invalidResponses as $label => $badResp) {
+        $v2TestPlugin->mockResponse = $badResp;
+        $threw = false;
+        try {
+            $v2TestPlugin->pay([
+                'trade_no' => 'XB003',
+                'total_amount' => 19900,
+                'notify_url' => 'https://xboard.example.com/notify',
+                'return_url' => 'https://xboard.example.com/return',
+                'user_id' => 1,
+            ]);
+        } catch (\App\Exceptions\ApiException) {
+            $threw = true;
+        }
+        assertTrue($threw, "V2 response rejected for {$label}");
+    }
 
     echo "All StripeToEpay plugin checks passed.\n";
 }

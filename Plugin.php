@@ -266,10 +266,11 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             throw new ApiException('StripeToEpay V2 下单失败：' . $message);
         }
 
-        if (!empty($json['sign']) && is_string($json['sign'])) {
-            if (!$this->verifyRsa2($json, $platformPublicKey, $json['sign'])) {
-                throw new ApiException('StripeToEpay V2 响应验签失败');
-            }
+        if (!isset($json['sign']) || !is_string($json['sign']) || trim($json['sign']) === '') {
+            throw new ApiException('StripeToEpay V2 响应缺少签名');
+        }
+        if (!$this->verifyRsa2($json, $platformPublicKey, $json['sign'])) {
+            throw new ApiException('StripeToEpay V2 响应验签失败');
         }
 
         $payInfo = trim((string) ($json['pay_info'] ?? ''));
@@ -404,7 +405,11 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         // Clean up empty brackets/separators when optional placeholders (e.g. period) are empty.
         $rendered = preg_replace('/\(\s*\)|\[\s*\]|（\s*）/', '', $rendered) ?? $rendered;
         $rendered = preg_replace('/\s{2,}/', ' ', $rendered) ?? $rendered;
-        $rendered = trim($rendered, " \t\n\r\0\x0B-–—");
+        $rendered = preg_replace(
+            '/^[ \t\n\r\x00\x0B\-\x{2013}\x{2014}]+|[ \t\n\r\x00\x0B\-\x{2013}\x{2014}]+$/u',
+            '',
+            $rendered
+        ) ?? $rendered;
 
         if ($rendered === '') {
             $rendered = $effectivePlanName !== '' ? $effectivePlanName : (string) ($order['trade_no'] ?? '订阅订单');
